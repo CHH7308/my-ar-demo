@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Three.js Pro AR 粒子系统 (Stable Edition)</title>
+
+  <!-- 引入科技感字体 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    /* --- 全局样式 --- */
+    :root {
+      --primary: #00f3ff;
+      --secondary: #bc13fe;
+      --bg-dark: #050510;
+      --glass: rgba(10, 20, 30, 0.65);
+      --border: rgba(0, 243, 255, 0.3);
+    }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: var(--bg-dark);
+      font-family: 'Rajdhani', sans-serif;
+      user-select: none;
+    }
+
+    /* --- 画布层级 --- */
+    #container { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+
+    /* 视频层：镜像翻转 */
+    #bg-canvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      z-index: 1; object-fit: cover;
+      transform: scaleX(-1); /* CSS 镜像翻转 */
+    }
+
+    /* 3D层 */
+    #canvas3d {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      z-index: 2; pointer-events: none;
+    }
+
+    #input-video { display: none; }
+
+    /* --- UI: HUD 面板 --- */
+    .hud-panel {
+      position: absolute; z-index: 10;
+      background: var(--glass);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 15px;
+      color: #fff;
+      box-shadow: 0 0 20px rgba(0, 243, 255, 0.15);
+      transition: all 0.3s ease;
+    }
+
+    #stats-panel { bottom: 25px; right: 25px; width: 240px; }
+
+    .panel-header {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid rgba(255,255,255,0.15);
+      padding-bottom: 8px; margin-bottom: 10px;
+    }
+    .panel-header h3 { margin: 0; font-size: 18px; font-weight: 700; color: var(--primary); letter-spacing: 1px; }
+    .live-indicator { font-size: 10px; background: rgba(0,255,0,0.2); color: #0f0; padding: 2px 6px; border-radius: 4px; border: 1px solid #0f0; }
+
+    .stat-row {
+      display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 14px;
+      font-family: 'Consolas', monospace; color: #ccc;
+    }
+    .stat-val { color: #fff; font-weight: 600; text-shadow: 0 0 5px rgba(255,255,255,0.3); }
+
+    .status-group { margin-top: 12px; display: flex; gap: 10px; }
+    .status-item {
+      flex: 1; background: rgba(0,0,0,0.3); padding: 8px; border-radius: 4px;
+      display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px;
+      border: 1px solid transparent; transition: all 0.2s;
+    }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #444; box-shadow: inset 0 0 2px #000; transition: background 0.2s; }
+
+    .status-item.active { border-color: var(--primary); background: rgba(0, 243, 255, 0.1); color: var(--primary); }
+    .status-item.active .status-dot { background: var(--primary); box-shadow: 0 0 8px var(--primary); }
+    .status-item.active-pinch { border-color: var(--secondary); background: rgba(188, 19, 254, 0.1); color: var(--secondary); }
+    .status-item.active-pinch .status-dot { background: var(--secondary); box-shadow: 0 0 8px var(--secondary); }
+
+    #title-panel {
+      top: 25px; left: 25px; pointer-events: none;
+      border: none; background: transparent; box-shadow: none; padding: 0;
+    }
+    #title-panel h1 {
+      margin: 0; font-size: 32px; font-weight: 700; color: #fff;
+      text-shadow: 0 0 10px rgba(0, 243, 255, 0.5); letter-spacing: 2px;
+    }
+    #title-panel p { margin: 5px 0 0; font-size: 14px; color: var(--primary); opacity: 0.8; }
+
+    #fs-btn {
+      position: absolute; top: 25px; right: 25px; z-index: 20;
+      background: transparent; border: 1px solid var(--primary);
+      color: var(--primary); padding: 8px 16px; font-family: 'Rajdhani', sans-serif;
+      font-weight: 600; font-size: 14px; cursor: pointer; transition: all 0.3s;
+      clip-path: polygon(10% 0, 100% 0, 100% 70%, 90% 100%, 0 100%, 0 30%);
+    }
+    #fs-btn:hover { background: var(--primary); color: #000; }
+
+    /* Loading 界面 */
+    #loading {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      background: #000; z-index: 100;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      transition: opacity 0.5s;
+    }
+    .spinner {
+      width: 60px; height: 60px; border: 3px solid rgba(0,243,255,0.3); border-top: 3px solid var(--primary);
+      border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px;
+    }
+    .loading-text { color: var(--primary); letter-spacing: 4px; font-size: 18px; font-weight: 600; animation: blink 1.5s infinite; }
+
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+    .lil-gui.root { top: 100px; left: 25px; }
+  </style>
+</head>
+<body>
+
+<div id="container">
+  <div id="loading">
+    <div class="spinner"></div>
+    <div class="loading-text">INITIALIZING VISION CORE</div>
+  </div>
+
+  <video id="input-video" playsinline></video>
+  <canvas id="bg-canvas"></canvas>
+  <canvas id="canvas3d"></canvas>
+
+  <div id="title-panel">
+    <h1>PARTICLE AR</h1>
+    <p>GESTURE CONTROL SYSTEM</p>
+  </div>
+
+  <button id="fs-btn">TOGGLE FULLSCREEN</button>
+
+  <div id="stats-panel" class="hud-panel">
+    <div class="panel-header"><h3>SYSTEM METRICS</h3><span class="live-indicator">LIVE</span></div>
+    <div class="stat-row"><span>FRAME RATE</span> <span id="stat-fps" class="stat-val">0 FPS</span></div>
+    <div class="stat-row"><span>SCALE FACTOR</span> <span id="stat-scale" class="stat-val">1.00x</span></div>
+    <div class="stat-row"><span>COORD X</span> <span id="stat-x" class="stat-val">0.00</span></div>
+    <div class="stat-row"><span>COORD Y</span> <span id="stat-y" class="stat-val">0.00</span></div>
+    <div class="stat-row"><span>PARTICLES</span> <span class="stat-val">15,000</span></div>
+    <div class="status-group">
+      <div id="status-detect" class="status-item"><span class="status-dot"></span> DETECTED</div>
+      <div id="status-pinch" class="status-item"><span class="status-dot"></span> PINCH</div>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+  {
+      "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+          "lil-gui": "https://unpkg.com/lil-gui@0.19.1/dist/lil-gui.esm.min.js"
+      }
+  }
+</script>
+
+<!-- MediaPipe Libraries - 按顺序加载 -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script type="module">
+  import * as THREE from 'three';
+  import GUI from 'lil-gui';
+
+  const CONFIG = {
+    particleCount: 15000,
+    particleSize: 0.18,
+    baseColor: '#00f3ff',
+    pinchColor: '#bc13fe',
+    shape: 'Heart',
+    smoothFactor: 0.2,
+    moveSpeed: 50.0,
+    depthSens: 15.0,
+    debugSkeleton: false // 默认关闭，防止性能卡顿，可在UI中开启
+  };
+
+  const state = {
+    targetScale: 1.0, currentScale: 1.0,
+    targetPos: new THREE.Vector3(0, 0, 0), currentPos: new THREE.Vector3(0, 0, 0),
+    isPinching: false, isHandDetected: false,
+    frameCount: 0, lastTime: 0,
+    currentColor: new THREE.Color(CONFIG.baseColor),
+    targetColor: new THREE.Color(CONFIG.baseColor)
+  };
+
+  let scene, camera, renderer, particles, geometry, material;
+  let posBuffer = { 'Heart': [], 'Saturn': [], 'Sphere': [], 'DNA': [] };
+  let currentPositions = [];
+
+  const canvas3d = document.getElementById('canvas3d');
+  const bgCanvas = document.getElementById('bg-canvas');
+  const bgCtx = bgCanvas.getContext('2d');
+  const videoElement = document.getElementById('input-video');
+  const loadingEl = document.getElementById('loading');
+  const elFps = document.getElementById('stat-fps');
+  const elScale = document.getElementById('stat-scale');
+  const elX = document.getElementById('stat-x');
+  const elY = document.getElementById('stat-y');
+  const statusPinch = document.getElementById('status-pinch');
+  const statusDetect = document.getElementById('status-detect');
+
+  function initThree() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.z = 25;
+
+    renderer = new THREE.WebGLRenderer({ canvas: canvas3d, alpha: true, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    window.addEventListener('resize', onWindowResize);
+    preCalculateShapes();
+    createParticleSystem();
+    initGUI();
+  }
+
+  function onWindowResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    bgCanvas.width = window.innerWidth;
+    bgCanvas.height = window.innerHeight;
+  }
+
+  function preCalculateShapes() {
+    const count = CONFIG.particleCount;
+    // Heart
+    for(let i=0; i<count; i++) {
+      const t = Math.random() * Math.PI * 2;
+      const s = Math.random();
+      const hx = 16 * Math.pow(Math.sin(t), 3);
+      const hy = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+      const hz = (Math.random() - 0.5) * 4;
+      const scale = 0.35 * Math.sqrt(s);
+      posBuffer.Heart.push(hx*scale, hy*scale, hz);
+    }
+    // Saturn
+    for(let i=0; i<count; i++) {
+      const r = Math.random();
+      let x, y, z;
+      if (r > 0.4) {
+        const rad = 3.5;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        x = rad * Math.sin(phi) * Math.cos(theta);
+        y = rad * Math.sin(phi) * Math.sin(theta);
+        z = rad * Math.cos(phi);
+      } else {
+        const ringR = 5 + Math.random() * 5;
+        const theta = Math.random() * Math.PI * 2;
+        x = ringR * Math.cos(theta);
+        z = ringR * Math.sin(theta);
+        y = (Math.random() - 0.5) * 0.2;
+      }
+      const v = new THREE.Vector3(x, y, z).applyAxisAngle(new THREE.Vector3(1, 0, 1).normalize(), Math.PI / 6);
+      posBuffer.Saturn.push(v.x, v.y, v.z);
+    }
+    // Sphere
+    for(let i=0; i<count; i++) {
+      const rad = 6;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const x = rad * Math.sin(phi) * Math.cos(theta);
+      const y = rad * Math.sin(phi) * Math.sin(theta);
+      const z = rad * Math.cos(phi);
+      posBuffer.Sphere.push(x, y, z);
+    }
+    // DNA
+    for(let i=0; i<count; i++) {
+      const turn = (i / count) * 4 * Math.PI;
+      const radius = 3;
+      const height = (i / count) * 20 - 10;
+      const offset = (i % 2 === 0) ? 0 : Math.PI;
+      const x = radius * Math.cos(turn + offset);
+      const z = radius * Math.sin(turn + offset);
+      const y = height;
+      const scatter = (Math.random() - 0.5) * 0.5;
+      posBuffer.DNA.push(x + scatter, y, z + scatter);
+    }
+    currentPositions = new Float32Array(posBuffer[CONFIG.shape]);
+  }
+
+  function createTexture() {
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 32;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.4, 'rgba(255,255,255,0.3)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,32,32);
+    return new THREE.Texture(c);
+  }
+
+  function createParticleSystem() {
+    geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(currentPositions), 3));
+    const tex = createTexture();
+    tex.needsUpdate = true;
+    material = new THREE.PointsMaterial({
+      color: CONFIG.baseColor, size: CONFIG.particleSize, map: tex,
+      depthWrite: false, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.8
+    });
+    particles = new THREE.Points(geometry, material);
+    scene.add(particles);
+  }
+
+  function initGUI() {
+    const gui = new GUI({ title: 'AR SETTINGS' });
+    gui.add(CONFIG, 'shape', ['Heart', 'Saturn', 'Sphere', 'DNA']).name('Model Shape');
+    const fV = gui.addFolder('Visuals');
+    fV.addColor(CONFIG, 'baseColor').name('Base Color').onChange(v => state.targetColor.set(v));
+    fV.addColor(CONFIG, 'pinchColor').name('Action Color');
+    fV.add(CONFIG, 'particleSize', 0.05, 0.5).name('Pt Size').onChange(v => material.size = v);
+    const fC = gui.addFolder('Control');
+    fC.add(CONFIG, 'smoothFactor', 0.05, 0.5).name('Smoothing');
+    fC.add(CONFIG, 'moveSpeed', 20.0, 100.0).name('Sens X/Y');
+    fC.add(CONFIG, 'depthSens', 5.0, 40.0).name('Sens Z');
+    fC.add(CONFIG, 'debugSkeleton').name('Show Skeleton (CPU Heavy)');
+    document.getElementById('fs-btn').onclick = () => {
+      if (!document.fullscreenElement) document.body.requestFullscreen();
+      else document.exitFullscreen();
+    };
+  }
+
+  // --- MediaPipe 逻辑 ---
+  function initMediaPipe() {
+    const hands = new window.Hands({locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.65
+    });
+    hands.onResults(onHandResults);
+
+    // 降低摄像头分辨率以提高性能，特别是开启骨骼绘制时
+    const cam = new window.Camera(videoElement, {
+      onFrame: async () => {
+        if(bgCanvas.width !== window.innerWidth) onWindowResize();
+        await hands.send({image: videoElement});
+      },
+      width: 1280, height: 720
+    });
+
+    cam.start()
+            .then(() => {
+              loadingEl.style.opacity = '0';
+              setTimeout(() => loadingEl.style.display = 'none', 500);
+            })
+            .catch(err => {
+              console.error("Camera failed:", err);
+              loadingEl.innerHTML = "CAMERA ERROR<br>Please Allow Access";
+            });
+  }
+
+  function onHandResults(results) {
+    // 绘制摄像头背景
+    bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+    bgCtx.drawImage(results.image, 0, 0, bgCanvas.width, bgCanvas.height);
+
+    state.isHandDetected = false;
+    state.isPinching = false;
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      state.isHandDetected = true;
+      const lm = results.multiHandLandmarks[0];
+
+      // --- 关键修复：安全的骨骼绘制 ---
+      if (CONFIG.debugSkeleton) {
+        try {
+          // 确保所有绘图函数和常量都存在
+          if (window.drawConnectors && window.drawLandmarks) {
+            // 某些版本 HAND_CONNECTIONS 可能在全局，也可能在 Hands 实例中
+            const connections = window.HAND_CONNECTIONS || results.HAND_CONNECTIONS;
+
+            if (connections) {
+              // 设置样式以提高性能
+              bgCtx.save();
+              bgCtx.lineWidth = 2;
+              bgCtx.strokeStyle = '#00f3ff';
+              window.drawConnectors(bgCtx, lm, connections, {color: '#00f3ff', lineWidth: 2});
+
+              bgCtx.fillStyle = '#ffffff';
+              window.drawLandmarks(bgCtx, lm, {color: '#ffffff', lineWidth: 1, radius: 3});
+              bgCtx.restore();
+            }
+          }
+        } catch (e) {
+          // 捕获错误，防止卡死
+          console.warn("Skeleton Draw Error:", e);
+        }
+      }
+      // --------------------------------
+
+      const wrist = lm[0];
+      const thumbTip = lm[4];
+      const indexTip = lm[8];
+      const midTip = lm[12];
+
+      const palmLen = Math.hypot(midTip.x - wrist.x, midTip.y - wrist.y);
+      state.targetScale = THREE.MathUtils.clamp(THREE.MathUtils.mapLinear(palmLen, 0.1, 0.35, 0.5, 2.5), 0.5, 3.0);
+
+      const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+      if (pinchDist < 0.05) {
+        state.isPinching = true;
+        // 坐标修正
+        const nX = (indexTip.x - 0.5) * CONFIG.moveSpeed;
+        const nY = (0.5 - indexTip.y) * (CONFIG.moveSpeed * 0.8);
+        const nZ = (palmLen - 0.2) * CONFIG.depthSens;
+        state.targetPos.set(nX, nY, nZ);
+      }
+    } else {
+      state.targetScale = 1.0;
+      state.targetPos.set(0, 0, 0);
+    }
+  }
+
+  // --- 动画循环 ---
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const delta = clock.getDelta();
+    const time = clock.getElapsedTime();
+    const alpha = CONFIG.smoothFactor;
+
+    state.currentScale = THREE.MathUtils.lerp(state.currentScale, state.targetScale, alpha);
+    state.currentPos.lerp(state.targetPos, alpha);
+
+    const targetHex = state.isPinching ? CONFIG.pinchColor : CONFIG.baseColor;
+    state.targetColor.set(targetHex);
+    material.color.lerp(state.targetColor, 0.1);
+
+    const positions = particles.geometry.attributes.position;
+    const targetShape = posBuffer[CONFIG.shape];
+
+    for (let i = 0; i < CONFIG.particleCount; i++) {
+      const idx = i * 3;
+      const tx = targetShape[idx];
+      const ty = targetShape[idx+1];
+      const tz = targetShape[idx+2];
+
+      currentPositions[idx]   += (tx - currentPositions[idx]) * 0.08;
+      currentPositions[idx+1] += (ty - currentPositions[idx+1]) * 0.08;
+      currentPositions[idx+2] += (tz - currentPositions[idx+2]) * 0.08;
+
+      const lx = currentPositions[idx];
+      const ly = currentPositions[idx+1];
+      const lz = currentPositions[idx+2];
+
+      const breath = 1.0 + Math.sin(time * 2 + i * 0.01) * 0.02;
+      let worldX = lx * state.currentScale * breath + state.currentPos.x;
+      let worldY = ly * state.currentScale * breath + state.currentPos.y;
+      let worldZ = lz * state.currentScale * breath + state.currentPos.z;
+
+      positions.array[idx] = worldX;
+      positions.array[idx+1] = worldY;
+      positions.array[idx+2] = worldZ;
+    }
+
+    particles.rotation.y = time * 0.2;
+    if (CONFIG.shape === 'DNA') particles.rotation.z = Math.sin(time * 0.5) * 0.2;
+    else particles.rotation.z = 0;
+
+    positions.needsUpdate = true;
+    renderer.render(scene, camera);
+
+    updateUI(1/delta);
+  }
+
+  function updateUI(fps) {
+    state.frameCount++;
+    if (state.frameCount % 10 === 0) {
+      elFps.innerText = Math.round(fps) + ' FPS';
+      elScale.innerText = state.currentScale.toFixed(2) + 'x';
+      elX.innerText = state.currentPos.x.toFixed(1);
+      elY.innerText = state.currentPos.y.toFixed(1);
+
+      if (state.isHandDetected) statusDetect.classList.add('active');
+      else statusDetect.classList.remove('active');
+
+      if (state.isPinching) statusPinch.classList.add('active-pinch');
+      else statusPinch.classList.remove('active-pinch');
+    }
+  }
+
+  initThree();
+  initMediaPipe();
+  animate();
+
+</script>
+</body>
+</html>
